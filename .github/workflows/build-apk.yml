@@ -1,0 +1,37 @@
+name: Build PokéCheck APK (offline)
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Download German Pokémon species names
+        run: |
+          curl -L https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv -o species.csv
+          python3 - <<'PY'
+          import csv, json
+          rows = []
+          with open('species.csv', encoding='utf-8') as f:
+              for r in csv.DictReader(f):
+                  if r['local_language_id'] == '6':
+                      rows.append({'id': int(r['pokemon_species_id']), 'name': r['name']})
+          rows.sort(key=lambda x: x['id'])
+          with open('app/src/main/assets/pokemon-data.js', 'w', encoding='utf-8') as f:
+              f.write('window.POKEMON_DATA = ' + json.dumps(rows, ensure_ascii=False) + ';')
+          PY
+      - name: Build APK
+        run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokeCheck-Offline-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
