@@ -1,0 +1,2 @@
+Pokémon-Artnamen: PokeAPI CSV pokemon_species_names.csv, deutsche Sprache (language_id 6).
+Die Daten werden während des GitHub-Actions-Builds heruntergeladen und in die App eingebettet.
