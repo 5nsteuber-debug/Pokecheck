@@ -3,6 +3,7 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,9 +16,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Download German Pokémon species names
+
+      - name: Download German Pokemon names
         run: |
-          curl -L https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv -o species.csv
+          curl -fL --retry 3 https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv -o species.csv
           python3 - <<'PY'
           import csv, json
           rows = []
@@ -26,12 +28,36 @@ jobs:
                   if r['local_language_id'] == '6':
                       rows.append({'id': int(r['pokemon_species_id']), 'name': r['name']})
           rows.sort(key=lambda x: x['id'])
+          assert len(rows) >= 1025
           with open('app/src/main/assets/pokemon-data.js', 'w', encoding='utf-8') as f:
               f.write('window.POKEMON_DATA = ' + json.dumps(rows, ensure_ascii=False) + ';')
           PY
+
+      - name: Download Pokemon artwork
+        run: |
+          python3 - <<'PY'
+          import csv, pathlib, subprocess
+          from concurrent.futures import ThreadPoolExecutor
+          folder = pathlib.Path('app/src/main/assets/pokemon-images')
+          folder.mkdir(parents=True, exist_ok=True)
+          with open('species.csv', encoding='utf-8') as f:
+              ids = sorted({int(r['pokemon_species_id']) for r in csv.DictReader(f) if r['local_language_id'] == '6'})
+          def download(i):
+              url = f'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{i}.png'
+              target = folder / f'{i}.png'
+              subprocess.run(['curl', '-fsSL', '--retry', '4', '--connect-timeout', '20', '--max-time', '120', url, '-o', str(target)], check=True)
+              with target.open('rb') as f:
+                  assert f.read(8) == b'\x89PNG\r\n\x1a\n'
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(download, ids))
+          print(f'{len(ids)} Pokemon images downloaded.')
+          PY
+
       - name: Build APK
         run: gradle assembleDebug
+
       - uses: actions/upload-artifact@v4
         with:
           name: PokeCheck-Offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
