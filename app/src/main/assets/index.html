@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PokéCheck</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f6fb;color:#202536}header{background:#d9273e;color:white;padding:18px}main{padding:14px;max-width:760px;margin:auto}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}input,select,button{font:inherit;padding:10px;border:1px solid #ccd1dc;border-radius:9px;background:white}.pokemon{background:white;border-radius:12px;padding:12px;margin:9px 0;box-shadow:0 1px 4px #0001}.name{font-weight:700;margin-bottom:8px}.checks{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}.checks label{display:flex;gap:4px;align-items:center}
+</style></head><body><header><h2>PokéCheck</h2><div>Dein Pokémon-Sammelcheck</div></header><main>
+<div class="toolbar"><input id="search" placeholder="Pokémon suchen …"><select id="view"><option value="open">Offene anzeigen</option><option value="all">Alle anzeigen</option><option value="done">Erledigte anzeigen</option></select></div>
+<div id="status">Pokémon-Liste wird geladen …</div><div id="list"></div></main>
+<script src="pokemon-data.js"></script><script>
+const defaults = window.POKEMON_DATA || [];
+const state = JSON.parse(localStorage.getItem('pokecheck')||'{}');
+const list=document.getElementById('list'), search=document.getElementById('search'), view=document.getElementById('view');
+const labels=['Männlich','Weiblich','Geschlechtslos','Schillernd','Erledigt'];
+function render(){const q=search.value.toLocaleLowerCase('de');list.innerHTML='';let shown=0;
+defaults.forEach((p,i)=>{const key=String(p.id||i+1), s=state[key]||{};if(!p.name.toLocaleLowerCase('de').includes(q))return;
+if(view.value==='open'&&s['Erledigt'])return;if(view.value==='done'&&!s['Erledigt'])return;
+shown++;const card=document.createElement('div');card.className='pokemon';const name=document.createElement('div');name.className='name';name.textContent=(p.id||i+1)+'. '+p.name;card.appendChild(name);
+const checks=document.createElement('div');checks.className='checks';labels.forEach(label=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=!!s[label];c.addEventListener('change',()=>{(state[key]||={})[label]=c.checked;localStorage.setItem('pokecheck',JSON.stringify(state));render()});l.append(c,document.createTextNode(label));checks.appendChild(l)});card.appendChild(checks);list.appendChild(card)});
+document.getElementById('status').textContent=shown+' Pokémon angezeigt · '+defaults.length+' insgesamt';}
+search.addEventListener('input',render);view.addEventListener('change',render);
+if(!defaults.length){document.getElementById('status').textContent='Pokémon-Daten fehlen. Bitte den GitHub-Actions-Build prüfen.'}else render();
+</script></body></html>
