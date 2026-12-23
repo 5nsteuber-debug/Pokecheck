@@ -1,4 +1,6 @@
-name: Build PokéCheck APK (offline)
+
+name: Build PokéCheck 2.1 APK (offline)
+
 on:
   push:
     branches: [main, master]
@@ -7,50 +9,139 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Download German Pokemon names
+      - name: Download Pokemon data
         run: |
-          curl -fL --retry 3 https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv -o species.csv
+          BASE=https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv
+
+          for FILE in pokemon_species_names pokemon_species pokemon pokemon_types
+          do
+            curl -fsSL --retry 4 "$BASE/$FILE.csv" -o "$FILE.csv"
+          done
+
           python3 - <<'PY'
-          import csv, json
+          import csv
+          import json
+          import pathlib
+
+          def read(name):
+              with open(name + '.csv', encoding='utf-8') as f:
+                  return list(csv.DictReader(f))
+
+          genders = {
+              int(r['id']): int(r['gender_rate'])
+              for r in read('pokemon_species')
+          }
+
+          forms = {
+              int(r['species_id']): int(r['id'])
+              for r in read('pokemon')
+              if r['is_default'] == '1'
+          }
+
+          types = {
+              int(r['pokemon_id']): int(r['type_id'])
+              for r in read('pokemon_types')
+              if r['slot'] == '1'
+          }
+
           rows = []
-          with open('species.csv', encoding='utf-8') as f:
-              for r in csv.DictReader(f):
-                  if r['local_language_id'] == '6':
-                      rows.append({'id': int(r['pokemon_species_id']), 'name': r['name']})
+
+          for r in read('pokemon_species_names'):
+              if r['local_language_id'] != '6':
+                  continue
+
+              i = int(r['pokemon_species_id'])
+
+              if not 1 <= i <= 1025:
+                  continue
+
+              rows.append({
+                  'id': i,
+                  'name': r['name'],
+                  'gender_rate': genders[i],
+                  'type_id': types[forms[i]]
+              })
+
           rows.sort(key=lambda x: x['id'])
-          assert len(rows) >= 1025
-          with open('app/src/main/assets/pokemon-data.js', 'w', encoding='utf-8') as f:
-              f.write('window.POKEMON_DATA = ' + json.dumps(rows, ensure_ascii=False) + ';')
+
+          assert [r['id'] for r in rows] == list(range(1, 1026))
+
+          folder = pathlib.Path('app/src/main/assets')
+          folder.mkdir(parents=True, exist_ok=True)
+
+          (folder / 'pokemon-data.js').write_text(
+              'window.POKEMON_DATA = ' +
+              json.dumps(rows, ensure_ascii=False) + ';',
+              encoding='utf-8'
+          )
+
+          print(f'{len(rows)} Pokemon loaded.')
           PY
 
-      - name: Download Pokemon artwork
+      - name: Install image tools
+        run: python3 -m pip install Pillow
+
+      - name: Download and optimize Pokemon artwork
         run: |
+          import_dummy=""
           python3 - <<'PY'
-          import csv, pathlib, subprocess
+          import pathlib
+          import subprocess
           from concurrent.futures import ThreadPoolExecutor
+          from PIL import Image
+
           folder = pathlib.Path('app/src/main/assets/pokemon-images')
           folder.mkdir(parents=True, exist_ok=True)
-          with open('species.csv', encoding='utf-8') as f:
-              ids = sorted({int(r['pokemon_species_id']) for r in csv.DictReader(f) if r['local_language_id'] == '6'})
+
           def download(i):
-              url = f'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{i}.png'
+              url = (
+                  'https://raw.githubusercontent.com/'
+                  'PokeAPI/sprites/master/sprites/pokemon/'
+                  f'other/official-artwork/{i}.png'
+              )
+
               target = folder / f'{i}.png'
-              subprocess.run(['curl', '-fsSL', '--retry', '4', '--connect-timeout', '20', '--max-time', '120', url, '-o', str(target)], check=True)
-              with target.open('rb') as f:
-                  assert f.read(8) == b'\x89PNG\r\n\x1a\n'
+              temp = folder / f'{i}.tmp'
+
+              subprocess.run([
+                  'curl', '-fsSL',
+                  '--retry', '4',
+                  '--connect-timeout', '20',
+                  '--max-time', '120',
+                  url, '-o', str(temp)
+              ], check=True)
+
+              with Image.open(temp) as source:
+                  img = source.convert('RGBA')
+                  img.thumbnail(
+                      (256, 256),
+                      Image.Resampling.LANCZOS
+                  )
+                  img.save(
+                      target,
+                      format='PNG',
+                      optimize=True
+                  )
+
+              temp.unlink()
+
           with ThreadPoolExecutor(max_workers=8) as pool:
-              list(pool.map(download, ids))
-          print(f'{len(ids)} Pokemon images downloaded.')
+              list(pool.map(download, range(1, 1026)))
+
+          print('1025 Pokemon images downloaded.')
           PY
 
       - name: Build APK
@@ -58,6 +149,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PokeCheck-Offline-APK
+          name: PokeCheck-2.1-Offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
 
