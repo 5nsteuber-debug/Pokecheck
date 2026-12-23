@@ -1,10 +1,14 @@
 
+
 name: Build PokéCheck 2.1 APK (offline)
 
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -96,7 +100,6 @@ jobs:
 
       - name: Download and optimize Pokemon artwork
         run: |
-          import_dummy=""
           python3 - <<'PY'
           import pathlib
           import subprocess
@@ -147,8 +150,67 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug
 
+      - name: Restore permanent signing key
+        env:
+          KEY_BASE64: ${{ secrets.POKECHECK_KEY_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.POKECHECK_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+
+          test -n "$KEY_BASE64"
+          test -n "$KEY_PASSWORD"
+
+          printf '%s' "$KEY_BASE64" | tr -d '[:space:]' | base64 --decode \
+            > "$RUNNER_TEMP/pokecheck-key.enc"
+
+          openssl enc -d -aes-256-cbc \
+            -pbkdf2 -iter 600000 \
+            -in "$RUNNER_TEMP/pokecheck-key.enc" \
+            -out "$RUNNER_TEMP/pokecheck.p12" \
+            -pass env:KEY_PASSWORD
+
+          keytool -list \
+            -keystore "$RUNNER_TEMP/pokecheck.p12" \
+            -storetype PKCS12 \
+            -storepass:env KEY_PASSWORD \
+            -alias pokecheck
+
+      - name: Sign APK permanently
+        env:
+          KEY_PASSWORD: ${{ secrets.POKECHECK_KEY_PASSWORD }}
+        run: |
+          set -eu
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name apksigner | sort -V | tail -n 1)
+
+          test -x "$APKSIGNER"
+
+          mkdir -p output
+
+          "$APKSIGNER" sign \
+            --ks "$RUNNER_TEMP/pokecheck.p12" \
+            --ks-type PKCS12 \
+            --ks-key-alias pokecheck \
+            --ks-pass env:KEY_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out output/PokeCheck-2.1.apk \
+            app/build/outputs/apk/debug/app-debug.apk
+
+          "$APKSIGNER" verify \
+            --verbose \
+            --print-certs \
+            output/PokeCheck-2.1.apk
+
+      - name: Remove temporary signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/pokecheck.p12"
+          rm -f "$RUNNER_TEMP/pokecheck-key.enc"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: PokeCheck-2.1-Offline-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-
+          name: PokeCheck-2.1-Signed-APK
+          path: output/PokeCheck-2.1.apk
+          if-no-files-found: error
