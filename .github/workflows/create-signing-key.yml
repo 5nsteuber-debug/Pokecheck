@@ -1,0 +1,57 @@
+
+name: Create PokéCheck signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate signing key
+        env:
+          KEY_PASSWORD: ${{ secrets.POKECHECK_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEY_PASSWORD"
+
+          keytool -genkeypair \
+            -keystore "$RUNNER_TEMP/pokecheck.p12" \
+            -storetype PKCS12 \
+            -alias pokecheck \
+            -keyalg RSA \
+            -keysize 3072 \
+            -validity 36500 \
+            -storepass:env KEY_PASSWORD \
+            -keypass:env KEY_PASSWORD \
+            -dname "CN=PokeCheck" \
+            -noprompt
+
+          mkdir -p backup
+
+          openssl enc -aes-256-cbc \
+            -salt -pbkdf2 -iter 600000 \
+            -in "$RUNNER_TEMP/pokecheck.p12" \
+            -out backup/pokecheck-key.enc \
+            -pass env:KEY_PASSWORD
+
+          base64 -w 0 backup/pokecheck-key.enc \
+            > backup/pokecheck-key.txt
+
+          rm -f "$RUNNER_TEMP/pokecheck.p12"
+
+      - name: Save encrypted signing key
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokeCheck-Encrypted-Key
+          path: backup/
+          retention-days: 1
